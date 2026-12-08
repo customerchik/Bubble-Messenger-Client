@@ -19,16 +19,16 @@ import (
 
 // KeyExchangeRequest определяет структуру JSON запроса
 type KeyExchangeRequest struct {
-	ID                    string `json:"id"`
-	ECDHClientPublicKey   []byte `json:"ecdh_public_key"`
-	MLKEMEncapsulationKey []byte `json:"ml-kem_encapsulation_key"`
-	IsRegistring          bool   `json:"is_registring"`
+	ID                   string `json:"id"`
+	ECDHClientPublicKey  []byte `json:"ecdh_public_key"`
+	MLKEMClientPublicKey []byte `json:"ml-kem_public_key"`
+	IsRegistring         bool   `json:"is_registring"`
 }
 
 // KeyExchangeResponse определяет структуру JSON ответа от сервера
 type KeyExchangeResponse struct {
 	ECDHServerPublicKey []byte `json:"ecdh_public_key"`
-	MLKEMChipherText    []byte `json:"ml-kem_chipher_test"`
+	MLKEMCipherText     []byte `json:"ml-kem_cipher_test"`
 }
 
 // KeyExchangeResult представляет результат обмена ключами
@@ -64,10 +64,10 @@ func exchangeKeys(deviceInfo string, isRegistring bool) *KeyExchangeResult {
 
 		// Подготовка запроса
 		requestBody := KeyExchangeRequest{
-			ID:                    deviceInfo,
-			ECDHClientPublicKey:   ECDHPublicKeyBytes,
-			MLKEMEncapsulationKey: MLKEMPublicKeyBytes,
-			IsRegistring:          isRegistring,
+			ID:                   deviceInfo,
+			ECDHClientPublicKey:  ECDHPublicKeyBytes,
+			MLKEMClientPublicKey: MLKEMPublicKeyBytes,
+			IsRegistring:         isRegistring,
 		}
 
 		requestJSON, err := json.Marshal(requestBody)
@@ -131,7 +131,7 @@ func exchangeKeys(deviceInfo string, isRegistring bool) *KeyExchangeResult {
 				return
 			}
 
-			MLKEMSharedSecret, err := MLKEMDK.Decapsulate(serverResponse.MLKEMChipherText)
+			MLKEMSharedSecret, err := MLKEMDK.Decapsulate(serverResponse.MLKEMCipherText)
 			if err != nil {
 				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка вычисления общего секрета (ML-KEM): %v", err)}
 				return
