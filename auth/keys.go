@@ -5,9 +5,9 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,14 +19,16 @@ import (
 
 // KeyExchangeRequest определяет структуру JSON запроса
 type KeyExchangeRequest struct {
-	ID              string `json:"id"`
-	ClientPublicKey string `json:"public_key"`
-	IsRegistring    bool   `json:"is_registring"`
+	ID                    string `json:"id"`
+	ECDHClientPublicKey   []byte `json:"ecdh_public_key"`
+	MLKEMEncapsulationKey []byte `json:"ml-kem_encapsulation_key"`
+	IsRegistring          bool   `json:"is_registring"`
 }
 
 // KeyExchangeResponse определяет структуру JSON ответа от сервера
 type KeyExchangeResponse struct {
-	ServerPublicKey string `json:"public_key"`
+	ECDHServerPublicKey []byte `json:"ecdh_public_key"`
+	MLKEMChipherText    []byte `json:"ml-kem_chipher_test"`
 }
 
 // KeyExchangeResult представляет результат обмена ключами
@@ -43,20 +45,29 @@ func exchangeKeys(deviceInfo string, isRegistring bool) *KeyExchangeResult {
 		defer close(result)
 
 		// Генерация пары ключей для кривой P256
-		privateKey, err := ecdh.P256().GenerateKey(rand.Reader)
+		ECDHPrivateKey, err := ecdh.P256().GenerateKey(rand.Reader)
 		if err != nil {
 			result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка генерации ключей: %v", err)}
 			return
 		}
 
 		// Получение открытого ключа в виде байт
-		publicKeyBytes := privateKey.PublicKey().Bytes()
+		ECDHPublicKeyBytes := ECDHPrivateKey.PublicKey().Bytes()
+
+		MLKEMDK, err := mlkem.GenerateKey1024()
+		if err != nil {
+			result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка генерации ключей (ML-KEM): %v", err)}
+			return
+		}
+
+		MLKEMPublicKeyBytes := MLKEMDK.EncapsulationKey().Bytes()
 
 		// Подготовка запроса
 		requestBody := KeyExchangeRequest{
-			ID:              deviceInfo,
-			ClientPublicKey: base64.RawURLEncoding.EncodeToString(publicKeyBytes),
-			IsRegistring:    isRegistring,
+			ID:                    deviceInfo,
+			ECDHClientPublicKey:   ECDHPublicKeyBytes,
+			MLKEMEncapsulationKey: MLKEMPublicKeyBytes,
+			IsRegistring:          isRegistring,
 		}
 
 		requestJSON, err := json.Marshal(requestBody)
@@ -106,34 +117,34 @@ func exchangeKeys(deviceInfo string, isRegistring bool) *KeyExchangeResult {
 				return
 			}
 
-			// Декодирование публичного ключа сервера из hex-строки
-			serverPubKeyBytes, err := base64.RawURLEncoding.DecodeString(serverResponse.ServerPublicKey)
-			if err != nil {
-				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка декодирования ключа сервера: %v", err)}
-				return
-			}
-
 			// Преобразование байт в ecdh.PublicKey
-			serverPublicKey, err := ecdh.P256().NewPublicKey(serverPubKeyBytes)
+			ECDHServerPublicKey, err := ecdh.P256().NewPublicKey(serverResponse.ECDHServerPublicKey)
 			if err != nil {
 				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка создания публичного ключа сервера: %v", err)}
 				return
 			}
 
 			// ВЫЧИСЛЕНИЕ ОБЩЕГО СЕКРЕТА
-			sharedSecret, err := privateKey.ECDH(serverPublicKey)
+			ECDHSharedSecret, err := ECDHPrivateKey.ECDH(ECDHServerPublicKey)
 			if err != nil {
-				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка вычисления общего секрета: %v", err)}
+				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка вычисления общего секрета (ECDH): %v", err)}
 				return
 			}
 
-			sharedSecret, err = hkdf.Key(sha256.New, sharedSecret, nil, "crypto bubble", 32)
+			MLKEMSharedSecret, err := MLKEMDK.Decapsulate(serverResponse.MLKEMChipherText)
 			if err != nil {
-				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка вычисления общего секрета (преобразование в ключ): %v", err)}
+				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка вычисления общего секрета (ML-KEM): %v", err)}
 				return
 			}
 
-			result <- &KeyExchangeResult{SharedSecret: sharedSecret}
+			sharedKeys := append(ECDHSharedSecret, MLKEMSharedSecret...)
+			key, err := hkdf.Key(sha256.New, sharedKeys, nil, "bubble-crypto-shared-key-mlkem-ecdh", 32)
+			if err != nil {
+				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка объединения секретов: %v", err)}
+				return
+			}
+
+			result <- &KeyExchangeResult{SharedSecret: key}
 		case http.StatusBadRequest:
 			result <- &KeyExchangeResult{Error: fmt.Errorf("Не удалось обработать запрос")}
 		case http.StatusInternalServerError:
