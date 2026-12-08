@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdh"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -122,6 +124,12 @@ func exchangeKeys(deviceInfo string, isRegistring bool) *KeyExchangeResult {
 			sharedSecret, err := privateKey.ECDH(serverPublicKey)
 			if err != nil {
 				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка вычисления общего секрета: %v", err)}
+				return
+			}
+
+			sharedSecret, err = hkdf.Key(sha256.New, sharedSecret, nil, "crypto bubble", 32)
+			if err != nil {
+				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка вычисления общего секрета (преобразование в ключ): %v", err)}
 				return
 			}
 
