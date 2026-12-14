@@ -28,7 +28,7 @@ type KeyExchangeRequest struct {
 // KeyExchangeResponse определяет структуру JSON ответа от сервера
 type KeyExchangeResponse struct {
 	ECDHServerPublicKey []byte `json:"ecdh_public_key"`
-	MLKEMCipherText     []byte `json:"ml-kem_cipher_test"`
+	MLKEMCipherText     []byte `json:"ml-kem_cipher_text"`
 }
 
 // KeyExchangeResult представляет результат обмена ключами
@@ -44,8 +44,8 @@ func exchangeKeys(deviceInfo string, isRegistring bool) *KeyExchangeResult {
 	go func() {
 		defer close(result)
 
-		// Генерация пары ключей для кривой P256
-		ECDHPrivateKey, err := ecdh.P256().GenerateKey(rand.Reader)
+		// Генерация пары ключей для кривой P384
+		ECDHPrivateKey, err := ecdh.P384().GenerateKey(rand.Reader)
 		if err != nil {
 			result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка генерации ключей: %v", err)}
 			return
@@ -118,9 +118,9 @@ func exchangeKeys(deviceInfo string, isRegistring bool) *KeyExchangeResult {
 			}
 
 			// Преобразование байт в ecdh.PublicKey
-			ECDHServerPublicKey, err := ecdh.P256().NewPublicKey(serverResponse.ECDHServerPublicKey)
+			ECDHServerPublicKey, err := ecdh.P384().NewPublicKey(serverResponse.ECDHServerPublicKey)
 			if err != nil {
-				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка создания публичного ключа сервера: %v", err)}
+				result <- &KeyExchangeResult{Error: fmt.Errorf("ошибка создания публичного ключа сервера (len=%v): %v", len(serverResponse.ECDHServerPublicKey), err)}
 				return
 			}
 
